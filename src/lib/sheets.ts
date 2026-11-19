@@ -667,6 +667,12 @@ export function followUpFieldKey(stage: number): FollowUpFieldKey | null {
 
 // "One-off" is a placeholder for custom messages, not a real template —
 // it stays in stats for comparison but is never suggested
+// Name with any "(FU1)"/"(X)" suffix and trailing "v2" stripped, so renamed or
+// re-versioned copies of one message share a key
+function messageFamily(abbr: string): string {
+  return normAbbr(abbr.replace(/\([^)]*\)/g, '').replace(/\bv\d+\b/gi, ''));
+}
+
 // "One-off", "One-off (FU1)", "One-off (X)" ... are all bespoke messages whose
 // text the app never sees, so none of them is a repeatable template to suggest
 function isOneOff(abbr: string): boolean {
@@ -1022,13 +1028,23 @@ export function suggestMessage(
   sends: AttributedSend[] = [],
   stage: ReplyStage | null = null
 ): SuggestedMessage | null {
-  // Never suggest a template this contact has already received
-  const alreadySent = new Set(
-    [contact.message, ...followUpMessages(contact)].filter(Boolean).map(normAbbr)
+  // Never suggest a message this contact has already received - judged by
+  // abbreviation, by the same wording under another name ("(FU1)" vs "(FU2)"),
+  // and by base name ("Results" vs "Results v2", or an older name that has
+  // since gained a suffix and no longer matches any template exactly)
+  const sentAbbrs = [contact.message, ...followUpMessages(contact)].filter(Boolean);
+  const alreadySent = new Set(sentAbbrs.map(normAbbr));
+  const sentFamilies = new Set(sentAbbrs.map(messageFamily));
+  const sentTexts = new Set(
+    messages.filter(m => alreadySent.has(normAbbr(m.abbreviation))).map(m => normAbbr(m.fullMessage)).filter(Boolean)
   );
+  const isRepeat = (m: Message) =>
+    alreadySent.has(normAbbr(m.abbreviation)) ||
+    sentFamilies.has(messageFamily(m.abbreviation)) ||
+    sentTexts.has(normAbbr(m.fullMessage));
   const wantedType = isFollowUp ? 'Follow Up' : 'Initial Outreach';
   const allCandidates = messages.filter(
-    m => m.messageType === wantedType && !m.hidden && !alreadySent.has(normAbbr(m.abbreviation)) && !isOneOff(m.abbreviation)
+    m => m.messageType === wantedType && !m.hidden && !isRepeat(m) && !isOneOff(m.abbreviation)
   );
   // Starred initial messages take precedence over the computed pick; with
   // several starred, the best-performing of those wins (same tiers below)

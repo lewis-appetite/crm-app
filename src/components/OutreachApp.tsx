@@ -726,48 +726,30 @@ export default function OutreachApp() {
     if (emailBusy[c.rowIndex]) return;
     setEmailBusy(prev => ({ ...prev, [c.rowIndex]: 'enriching' }));
     try {
-      // A bare company name is a weak match signal (e.g. "Metaview" got mismatched
-      // to "Meta") - if a colleague at the same company already has a verified
-      // email on file, hand FullEnrich that domain too for a much stronger match.
+      // A LinkedIn URL is the strongest signal; a colleague's email domain at
+      // the same company lets the name-based lookup work as a fallback
       const companyKey = normAbbr(c.company);
       const colleagueDomain = (data?.allContacts ?? [])
         .find(x => x.rowIndex !== c.rowIndex && normAbbr(x.company) === companyKey && x.email.includes('@'))
         ?.email.split('@')[1];
 
-      const startRes = await fetch('/api/enrich', {
+      // The server finds the email, writes it to the sheet and creates the Gmail draft in one call
+      const res = await fetch('/api/enrich', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           rowIndex: c.rowIndex,
           firstName: c.firstName,
           lastName: c.lastName,
-          company: c.company,
           linkedinUrl: c.url,
           domain: colleagueDomain,
         }),
       });
-      const startJson = await startRes.json();
-      if (!startRes.ok || startJson.error) throw new Error(startJson.error || 'Enrichment failed to start');
-
-      // The server writes the email + triggers the draft as soon as it sees FINISHED
-      // (whether via this poll or the FullEnrich webhook, whichever gets there first) -
-      // if this tab closes or the phone locks mid-poll, the webhook still finishes the job.
-      let email: string | null = null;
-      let drafted = false;
-      for (let i = 0; i < 40; i++) {
-        await new Promise(r => setTimeout(r, 3000));
-        const pollRes = await fetch(`/api/enrich?id=${encodeURIComponent(startJson.enrichmentId)}&rowIndex=${c.rowIndex}`);
-        const pollJson = await pollRes.json();
-        if (pollJson.error) throw new Error(pollJson.error);
-        if (pollJson.status === 'FINISHED') {
-          email = pollJson.email;
-          drafted = !!pollJson.drafted;
-          break;
-        }
-        if (['CANCELED', 'CREDITS_INSUFFICIENT', 'RATE_LIMIT'].includes(pollJson.status)) {
-          throw new Error(`Enrichment ${pollJson.status.toLowerCase().replace(/_/g, ' ')}`);
-        }
-      }
+      const json = await res.json();
+      if (!res.ok || json.error) throw new Error(json.error || 'Email lookup failed');
+      const email: string | null = json.email ?? null;
+      const drafted = !!json.drafted;
+      const riskScore: string | null = json.riskScore ?? null;
 
       if (!email) {
         setToast({ msg: `No email found for ${c.fullName}`, kind: 'err' });
@@ -775,7 +757,7 @@ export default function OutreachApp() {
       }
       setContactEmail(c.rowIndex, email);
       setToast({
-        msg: drafted ? `Found ${email} — draft saved to Gmail` : `Found ${email}`,
+        msg: `Found ${email}${riskScore ? ` (risk ${riskScore})` : ''}${drafted ? ' — draft saved to Gmail' : ''}`,
         kind: 'ok',
       });
     } catch (e: unknown) {
@@ -1538,8 +1520,8 @@ export default function OutreachApp() {
                       className={styles.todayChannelBtn}
                       onClick={() => handleFindEmail(contact!)}
                       disabled={!!emailBusy[contact!.rowIndex]}
-                      aria-label="Find email with FullEnrich"
-                      title="Find this contact's email (uses FullEnrich credits)"
+                      aria-label="Find email with Moltsets"
+                      title="Find this contact's email (uses Moltsets credits)"
                     >
                       {emailBusy[contact!.rowIndex] === 'enriching' ? (
                         <span className={styles.miniSpinner} />

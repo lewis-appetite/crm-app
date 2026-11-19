@@ -5,104 +5,83 @@ import { resolveConnectionsColumn } from '@/lib/sheetsApi';
 
 export const maxDuration = 60;
 
-const API_BASE = 'https://app.fullenrich.com/api/v2/contact/enrich/bulk';
+const API_BASE = 'https://api.moltsets.com/api/v1/tools';
 
-// POST: start an enrichment for one contact. Returns { enrichmentId }.
-// Registers a webhook + the contact's rowIndex as a custom field, so the
-// result can be written back and auto-drafted even if nobody polls for it
-// (phone locked, app closed, etc) — see /api/enrich/webhook.
-export async function POST(req: NextRequest) {
-  try {
-    const apiKey = process.env.FULLENRICH_API_KEY;
-    if (!apiKey) {
-      return NextResponse.json({ error: 'FULLENRICH_API_KEY is not configured' }, { status: 500 });
-    }
-
-    const { rowIndex, firstName, lastName, company, linkedinUrl, domain } = await req.json();
-    if (!rowIndex || !firstName || !company) {
-      return NextResponse.json({ error: 'rowIndex, firstName and company are required' }, { status: 400 });
-    }
-
-    const webhookUrl = `${req.nextUrl.origin}/api/enrich/webhook`;
-
-    const res = await fetch(API_BASE, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        name: `CRM app: ${firstName} ${lastName ?? ''} @ ${company}`.trim(),
-        webhook_url: webhookUrl,
-        webhook_events: { contact_finished: webhookUrl },
-        data: [
-          {
-            first_name: firstName,
-            last_name: lastName || '',
-            company_name: company,
-            ...(linkedinUrl ? { linkedin_url: linkedinUrl } : {}),
-            ...(domain ? { domain } : {}),
-            enrich_fields: ['contact.work_emails'],
-            custom: { rowIndex: String(rowIndex) },
-          },
-        ],
-      }),
-    });
-
-    const json = await res.json();
-    if (!res.ok) {
-      throw new Error(json?.message || json?.error || `FullEnrich responded ${res.status}`);
-    }
-
-    return NextResponse.json({ enrichmentId: json.enrichment_id });
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Unknown error';
-    return NextResponse.json({ error: message }, { status: 500 });
-  }
+interface MoltsetsResult {
+  email: string | null;
+  riskScore: string | null;
 }
 
-// GET ?id=...&rowIndex=...: poll an enrichment. If it's finished, this also
-// writes the email and triggers the auto-draft server-side — the webhook is
-// the safety net for when nobody's polling, this is the fast path for when
-// they are. draftEmailForContact's same-day dedupe guard means both can fire
-// safely without producing two drafts.
-export async function GET(req: NextRequest) {
+async function callTool(apiKey: string, tool: string, body: Record<string, unknown>): Promise<MoltsetsResult> {
+  const res = await fetch(`${API_BASE}/${tool}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+      // Moltsets rejects requests without a User-Agent (403)
+      'User-Agent': 'crm-app/1.0',
+    },
+    body: JSON.stringify(body),
+    cache: 'no-store',
+  });
+
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(json?.message || json?.error || json?.detail || `Moltsets responded ${res.status}`);
+  }
+
+  // A miss is a 200 with status "not_found" and a null email (and costs nothing)
+  const results = json?.results;
+  return {
+    email: typeof results?.email === 'string' && results.email.includes('@') ? results.email : null,
+    riskScore: typeof results?.risk_score === 'string' ? results.risk_score : null,
+  };
+}
+
+// POST: find one contact's work email, write it to the sheet and trigger the
+// auto-draft. Moltsets answers synchronously, so there's no polling or webhook:
+// the LinkedIn URL is the strongest signal and is tried first, then name +
+// company domain (a bare company name isn't accepted, only a domain/URL).
+export async function POST(req: NextRequest) {
   try {
-    const apiKey = process.env.FULLENRICH_API_KEY;
+    const apiKey = process.env.MOLTSETS_API_KEY;
     if (!apiKey) {
-      return NextResponse.json({ error: 'FULLENRICH_API_KEY is not configured' }, { status: 500 });
+      return NextResponse.json({ error: 'MOLTSETS_API_KEY is not configured' }, { status: 500 });
     }
 
-    const id = req.nextUrl.searchParams.get('id');
-    const rowIndexParam = req.nextUrl.searchParams.get('rowIndex');
-    if (!id) return NextResponse.json({ error: 'id is required' }, { status: 400 });
-
-    const res = await fetch(`${API_BASE}/${encodeURIComponent(id)}`, {
-      headers: { Authorization: `Bearer ${apiKey}` },
-      cache: 'no-store',
-    });
-
-    const json = await res.json();
-    if (!res.ok) {
-      throw new Error(json?.message || json?.error || `FullEnrich responded ${res.status}`);
+    const { rowIndex, firstName, lastName, linkedinUrl, domain } = await req.json();
+    if (!rowIndex || !firstName) {
+      return NextResponse.json({ error: 'rowIndex and firstName are required' }, { status: 400 });
+    }
+    if (!linkedinUrl && !domain) {
+      return NextResponse.json({ error: 'Need a LinkedIn URL or a company domain to look up an email' }, { status: 400 });
     }
 
-    const status = json.status || 'UNKNOWN';
-    const email: string | null = json.data?.[0]?.contact_info?.most_probable_work_email?.email ?? null;
-
-    if (status === 'FINISHED' && email && rowIndexParam) {
-      const rowIndex = parseInt(rowIndexParam);
-      const emailCol = await resolveConnectionsColumn('email');
-      await postToAppsScript({ rowIndex, cells: [{ col: emailCol, value: email }] });
-      const draftResult = await draftEmailForContact(rowIndex, true);
-      return NextResponse.json({
-        status,
-        email,
-        drafted: draftResult.ok && !draftResult.skipped,
+    let found: MoltsetsResult = { email: null, riskScore: null };
+    if (linkedinUrl) {
+      found = await callTool(apiKey, 'linkedin_to_business_email', { linkedin_url: linkedinUrl });
+    }
+    if (!found.email && domain) {
+      found = await callTool(apiKey, 'search_business_email_by_name', {
+        first_name: firstName,
+        last_name: lastName || '',
+        company_domain: domain,
       });
     }
 
-    return NextResponse.json({ status, email });
+    if (!found.email) {
+      return NextResponse.json({ email: null });
+    }
+
+    const emailCol = await resolveConnectionsColumn('email');
+    await postToAppsScript({ rowIndex: Number(rowIndex), cells: [{ col: emailCol, value: found.email }] });
+    const draftResult = await draftEmailForContact(Number(rowIndex), true);
+
+    return NextResponse.json({
+      email: found.email,
+      riskScore: found.riskScore,
+      drafted: draftResult.ok && !draftResult.skipped,
+    });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Unknown error';
     return NextResponse.json({ error: message }, { status: 500 });

@@ -100,8 +100,8 @@ export default function RepliedTab({
                   className={styles.todayChannelBtn}
                   onClick={() => onFindEmail(c)}
                   disabled={!!emailBusy[c.rowIndex]}
-                  aria-label="Find email with FullEnrich"
-                  title="Find this contact's email (uses FullEnrich credits)"
+                  aria-label="Find email with Moltsets"
+                  title="Find this contact's email (uses Moltsets credits)"
                 >
                   {emailBusy[c.rowIndex] === 'enriching' ? (
                     <span className={styles.miniSpinner} />
