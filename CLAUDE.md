@@ -159,7 +159,7 @@ Moved into a "⋯" menu (still the same `Tab` values under the hood, see `MORE_T
 - **Streak**: goal-based (≥ DAILY_NEW_GOAL new sends) for days covered by the Activity log; any-activity for earlier days
 - **Send flow**: card shows suggested template pre-personalised → "Copy & open LinkedIn" → "Sent" logs template + date + Activity row, auto-advances, builds combo (resets on tab switch)
 - **Celebrations**: confetti overlay on hitting the daily goal and on logging an "Interested" or "Opportunity" reply from the All tab's inline edit (shows the template's updated reply rate) — note this specific celebration trigger is narrower than `POSITIVE_REPLIES` (which also includes "Yes" for stats/badges/cadence purposes elsewhere in the app); "Yes" deliberately doesn't celebrate.
-- If no template is explicitly picked, "Sent" credits the suggested template shown on the card
+- If no template is explicitly picked, "Sent" credits the suggested template shown on the card — except on Follow-ups for a contact already at Interested/Yes, where it logs `One-off` (they're being chased personally; crediting the suggestion would inflate that template). `attributeSends` likewise drops a same-day `One-off` send from a dated reply's exposed sends when an earlier send exists, since day-only dates can't say whether it came before or after the reply
 
 ---
 

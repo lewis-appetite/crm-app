@@ -972,7 +972,11 @@ export default function OutreachApp() {
     const cells: { col: string; value: string }[] = [];
 
     if (action === 'contacted') {
-      const templateUsed = selectedMessage || suggestion?.abbreviation || '';
+      // A contact who already replied Interested/Yes is being chased personally,
+      // not sent a template - log One-off (as the Replied tab does) so the
+      // suggestion isn't credited, unless a message was picked deliberately
+      const isRepliedFollowUp = tab === 'followup' && POSITIVE_REPLIES.includes(c.reply.toLowerCase());
+      const templateUsed = selectedMessage || (isRepliedFollowUp ? 'One-off' : suggestion?.abbreviation || '');
       const actionType = tab === 'new' ? 'new' : `followup${followUpStage}`;
       const fieldKey = tab === 'followup' ? followUpFieldKey(followUpStage) : null;
 
@@ -1675,6 +1679,9 @@ export default function OutreachApp() {
                   ))}
                 </select>
               </div>
+            )}
+            {tab === 'followup' && followUpStage <= FOLLOW_UP_MAX && POSITIVE_REPLIES.includes(contact!.reply.toLowerCase()) && (
+              <div className={styles.secondFollowUpNote}>Already replied — Sent logs One-off unless you pick a message above</div>
             )}
             {followUpStage > FOLLOW_UP_MAX && (
               <div className={styles.secondFollowUpNote}>All {FOLLOW_UP_MAX} follow-ups sent — date only will be recorded</div>

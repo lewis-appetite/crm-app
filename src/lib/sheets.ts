@@ -1200,7 +1200,14 @@ export function attributeSends(contacts: Contact[], activity: ActivityEvent[]): 
       }
       return;
     }
-    const exposed = sends.filter(s => s.time === null || s.time <= replyTime);
+    // Dates only have day granularity, so a send on the reply day is ambiguous.
+    // A real template stays exposed (send then reply the same day is common); a
+    // One-off that day is a follow-up to the reply, not what earned it, so it
+    // only counts when there's nothing earlier to credit.
+    const hasEarlier = sends.some(s => s.time === null || s.time < replyTime);
+    const exposed = sends.filter(
+      s => s.time === null || s.time < replyTime || (s.time === replyTime && (!hasEarlier || !isOneOff(s.template)))
+    );
     exposed.forEach((s, i) =>
       out.push({ stage: s.stage, template: s.template, contact: c, credited: i === exposed.length - 1, approx: false })
     );
