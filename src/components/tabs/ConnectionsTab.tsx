@@ -1,13 +1,16 @@
 'use client';
 
 import { useState } from 'react';
-import { Contact, daysAgo, POSITIVE_REPLIES, FOLLOW_UP_MAX } from '@/lib/sheets';
+import { Contact, ScheduledFollowUp, daysAgo, POSITIVE_REPLIES, FOLLOW_UP_MAX } from '@/lib/sheets';
+import ScheduleFollowUp from './ScheduleFollowUp';
 import styles from '../OutreachApp.module.css';
 
 const REPLY_OPTIONS = ['', 'Interested', 'Yes', 'Referred', 'Opportunity', 'Dead lead', 'Wrong location', 'Wrong role', 'Wrong business', 'Not interested', 'Blocked', 'Gone cold'];
 
 interface Props {
   allContacts: Contact[];
+  scheduled: Map<number, ScheduledFollowUp>;
+  onSchedule: (c: Contact, until: string, tag: string) => void;
   messageAbbrs: string[];
   intervalDays: number;
   editingRowIndex: number | null;
@@ -20,7 +23,7 @@ interface Props {
 }
 
 export default function ConnectionsTab({
-  allContacts, messageAbbrs, intervalDays,
+  allContacts, scheduled, onSchedule, messageAbbrs, intervalDays,
   editingRowIndex, editValues, saveLoading,
   onOpenEdit, onCloseEdit, onEditValueChange, onSaveEdit,
 }: Props) {
@@ -28,12 +31,14 @@ export default function ConnectionsTab({
   const [filterList, setFilterList] = useState('');
   const [filterFunction, setFilterFunction] = useState('');
   const [filterReply, setFilterReply] = useState('');
+  const [onlyScheduled, setOnlyScheduled] = useState(false);
 
   const lists = Array.from(new Set(allContacts.map(c => c.list).filter(Boolean))).sort();
   const functions = Array.from(new Set(allContacts.map(c => c.function).filter(Boolean))).sort();
   const replies = Array.from(new Set(allContacts.map(c => c.reply).filter(Boolean))).sort();
 
   const filtered = allContacts.filter(c => {
+    if (onlyScheduled && !scheduled.has(c.rowIndex)) return false;
     if (filterList && c.list !== filterList) return false;
     if (filterFunction && c.function !== filterFunction) return false;
     if (filterReply && c.reply !== filterReply) return false;
@@ -43,6 +48,10 @@ export default function ConnectionsTab({
     }
     return true;
   });
+
+  if (onlyScheduled) {
+    filtered.sort((a, b) => scheduled.get(a.rowIndex)!.untilTime - scheduled.get(b.rowIndex)!.untilTime);
+  }
 
   return (
     <div className={styles.connectionsList}>
@@ -61,9 +70,17 @@ export default function ConnectionsTab({
           {replies.map(r => <option key={r} value={r}>{r}</option>)}
         </select>
       </div>
-      <div className={styles.filterCount}>{filtered.length} contact{filtered.length !== 1 ? 's' : ''}</div>
+      <div className={styles.filterCount}>
+        {filtered.length} contact{filtered.length !== 1 ? 's' : ''}
+        {(scheduled.size > 0 || onlyScheduled) && (
+          <button className={styles.hideBtn} onClick={() => setOnlyScheduled(v => !v)}>
+            {onlyScheduled ? 'Show all' : `⏰ Snoozed (${scheduled.size})`}
+          </button>
+        )}
+      </div>
       {filtered.map(c => {
         const isEditing = editingRowIndex === c.rowIndex;
+        const plan = scheduled.get(c.rowIndex);
         const cDays = daysAgo(c.lastContacted);
         const isOverdue = cDays !== null && cDays >= intervalDays && !!c.message && !c.reply;
         return (
@@ -73,6 +90,9 @@ export default function ConnectionsTab({
                 <span className={styles.connectionName}>{c.fullName}</span>
                 <span className={styles.connectionCompany}>{[c.position, c.company].filter(Boolean).join(' · ')}</span>
                 {c.list && <span className={styles.connectionList}>{c.list}</span>}
+                {plan && (
+                  <span className={styles.scheduledNote}>⏰ {plan.due ? 'Due now' : plan.until} · {plan.tag}</span>
+                )}
               </div>
               <div className={styles.connectionMeta}>
                 {c.reply ? (
@@ -93,6 +113,7 @@ export default function ConnectionsTab({
             </div>
             {isEditing && (
               <div className={styles.editForm}>
+                <ScheduleFollowUp plan={plan} onSchedule={(until, tag) => onSchedule(c, until, tag)} />
                 {[
                   { key: 'list', label: 'List' },
                   { key: 'function', label: 'Function' },

@@ -14,6 +14,8 @@ import {
   nextFollowUpStage, followUpFieldKey, FOLLOW_UP_MAX, FollowUpFieldKey, FOLLOW_UP_FIELD_KEYS,
   getRepliedQueue,
   POSITIVE_REPLIES,
+  getScheduledFollowUps,
+  ScheduledFollowUp,
   normalizeCompany,
   compareFollowUpCadence,
   OUTREACH_FUNCTIONS, normalizeRegion,
@@ -329,11 +331,22 @@ export default function OutreachApp() {
   );
   const isFocusedCompany = (company: string) => focusedCompanyKeys.has(normalizeCompany(company));
 
+  const scheduled = data
+    ? getScheduledFollowUps(data.allContacts, [...(data.activity ?? []), ...localEvents])
+    : new Map<number, ScheduledFollowUp>();
+  const followUpPool = data
+    ? [
+        ...data.followUps.filter(c => !scheduled.has(c.rowIndex)),
+        ...data.allContacts.filter(c => scheduled.get(c.rowIndex)?.due),
+      ]
+    : [];
+
   // Sorted + filtered new contacts queue
   const sortedNewContacts = (() => {
     if (!data) return [];
     return data.newContacts
       .filter(c => {
+        if (scheduled.has(c.rowIndex)) return false;
         if (newFilterList && c.list !== newFilterList) return false;
         if (newFilterFunction && c.function !== newFilterFunction) return false;
         return true;
@@ -368,12 +381,15 @@ export default function OutreachApp() {
     return !c.followUpMessage1 ? 'followup1' : 'followup2';
   }
 
-  // Priority order: region/time-of-day, then Focus-shortlisted company, then
+  // Priority order: scheduled follow-ups that have come due, then region/time-of-day, then Focus-shortlisted company, then
   // already-replied contacts, then which follow-up they're due next (lowest
   // first, so each stage is one consecutive run of the same message), then
   // longest-since-contacted within that stage, then active A/B test.
   const sortedFollowUps = data
-    ? [...data.followUps].sort((a, b) => {
+    ? [...followUpPool].sort((a, b) => {
+        const sa = scheduled.get(a.rowIndex)?.untilTime ?? Infinity;
+        const sb = scheduled.get(b.rowIndex)?.untilTime ?? Infinity;
+        if (sa !== sb) return sa - sb;
         const rr = regionSortRank(a.region, regionMode) - regionSortRank(b.region, regionMode);
         if (rr !== 0) return rr;
         const aFocused = isFocusedCompany(a.company) ? 0 : 1;
@@ -399,6 +415,7 @@ export default function OutreachApp() {
     ? data.newContacts.filter(
         c =>
           !dismissed.has(c.rowIndex) &&
+          !scheduled.has(c.rowIndex) &&
           normalizeRegion(c.region) !== '' &&
           OUTREACH_FUNCTIONS.includes(c.function) &&
           !!getCakeLink(c.company)
@@ -416,9 +433,7 @@ export default function OutreachApp() {
     ? getStats(data.allContacts, [...(data.activity ?? []), ...localEvents], dailyNewGoal)
     : null;
 
-  const followUpsRemaining = data
-    ? data.followUps.filter(c => !dismissed.has(c.rowIndex)).length
-    : 0;
+  const followUpsRemaining = followUpPool.filter(c => !dismissed.has(c.rowIndex)).length;
   const followUpsDueTotal = followUpsRemaining + (stats?.todayFollowUps ?? 0);
   const todayNew = stats?.todayNew ?? 0;
 
@@ -490,7 +505,7 @@ export default function OutreachApp() {
   );
 
   const focusGroups: CompanyGroup[] = (data?.focus ?? [])
-    .map(g => ({ ...g, contacts: g.contacts.filter(c => !dismissed.has(c.rowIndex)) }))
+    .map(g => ({ ...g, contacts: g.contacts.filter(c => !dismissed.has(c.rowIndex) && scheduled.get(c.rowIndex)?.due !== false) }))
     .filter(g => g.contacts.length > 0);
   const focusContactCount = focusGroups.reduce((n, g) => n + g.contacts.length, 0);
 
@@ -830,6 +845,15 @@ export default function OutreachApp() {
       return { ...prev, allContacts: prev.allContacts.map(upd) };
     });
     setDismissed(prev => new Set(prev).add(c.rowIndex));
+  }
+
+  // Blank `until` removes the scheduled follow-up
+  function handleSchedule(c: Contact, until: string, tag: string) {
+    updateSheet(c.rowIndex, [], { action: 'scheduled', template: tag, detail: until, name: c.fullName, company: c.company });
+    setLocalEvents(prev => [
+      ...prev,
+      { date: todayDMY(), rowIndex: c.rowIndex, name: c.fullName, action: 'scheduled', template: tag, detail: until },
+    ]);
   }
 
   async function handleSnooze(c: Contact, days: number) {
@@ -1233,7 +1257,7 @@ export default function OutreachApp() {
         <div className={styles.tabs}>
           <button className={`${styles.tab} ${tab === 'followup' ? styles.tabActive : ''}`} onClick={() => handleTabSwitch('followup')}>
             Follow-ups
-            <span className={styles.tabCount}>{data ? data.followUps.filter(c => !dismissed.has(c.rowIndex)).length : 0}</span>
+            <span className={styles.tabCount}>{followUpsRemaining}</span>
           </button>
           <button className={`${styles.tab} ${tab === 'new' ? styles.tabActive : ''}`} onClick={() => handleTabSwitch('new')}>
             New
@@ -1299,6 +1323,8 @@ export default function OutreachApp() {
         : tab === 'connections' ? (
           <ConnectionsTab
             allContacts={data?.allContacts ?? []}
+            scheduled={scheduled}
+            onSchedule={handleSchedule}
             messageAbbrs={data?.messages.map(m => m.abbreviation) ?? []}
             intervalDays={intervalDays}
             editingRowIndex={editingRowIndex}
@@ -1608,6 +1634,12 @@ export default function OutreachApp() {
                 </a>
               )}
             </div>
+
+            {tab === 'followup' && scheduled.get(contact!.rowIndex)?.due && (
+              <div className={styles.scheduledBanner}>
+                ⏰ {scheduled.get(contact!.rowIndex)!.tag} — scheduled for {scheduled.get(contact!.rowIndex)!.until}
+              </div>
+            )}
 
             {/* Message suggestion */}
             {suggestion ? (

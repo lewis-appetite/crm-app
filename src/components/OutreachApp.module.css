@@ -2431,3 +2431,30 @@ a.prospectContactName:hover {
   font-size: 12px;
   white-space: nowrap;
 }
+
+.scheduleBox {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 12px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.scheduleRow {
+  display: flex;
+  gap: 6px;
+}
+
+.scheduledNote {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.scheduledBanner {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+}

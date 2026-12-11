@@ -160,7 +160,8 @@ function cleanContactField(v: string | undefined): string {
 export interface ActivityEvent {
   date: string;
   rowIndex: number;
-  action: string; // 'new' | 'followup1' | 'followup2' | 'followup3' | 'reply' | 'snooze'
+  name?: string;
+  action: string; // 'new' | 'followup1' | 'followup2' | 'followup3' | 'reply' | 'snooze' | 'scheduled'
   template: string;
   detail: string;
 }
@@ -171,6 +172,7 @@ export function parseActivity(rows: string[][]): ActivityEvent[] {
     .map(row => ({
       date: (row[0] || '').trim(),
       rowIndex: parseInt(row[1]) || 0,
+      name: (row[2] || '').trim(),
       action: (row[4] || '').trim().toLowerCase(),
       template: (row[5] || '').trim(),
       detail: (row[6] || '').trim(),
@@ -886,6 +888,46 @@ export function getActiveSnoozes(activity: ActivityEvent[]): Record<number, Date
   return result;
 }
 
+export interface ScheduledFollowUp {
+  until: string; // DD/MM/YYYY
+  untilTime: number;
+  tag: string;
+  due: boolean; // false = still hidden from the queues
+}
+
+// "Contact me next quarter": set from the All tab, stored as a 'scheduled'
+// Activity event (detail = date, template = tag, blank detail = removed), latest
+// one wins. The contact is hidden until the date, then due until they're
+// contacted on or after it. Events are matched by name as well as row because
+// these live for months, long enough for sheet rows to move.
+export function getScheduledFollowUps(contacts: Contact[], activity: ActivityEvent[]): Map<number, ScheduledFollowUp> {
+  const byRow = new Map(contacts.map(c => [c.rowIndex, c]));
+  const byName = new Map(contacts.map(c => [normAbbr(c.fullName), c]));
+  const latest = new Map<number, ActivityEvent>();
+  activity.forEach(e => {
+    if (e.action !== 'scheduled') return;
+    const atRow = byRow.get(e.rowIndex);
+    const c = atRow && (!e.name || normAbbr(atRow.fullName) === normAbbr(e.name))
+      ? atRow
+      : byName.get(normAbbr(e.name ?? ''));
+    if (c) latest.set(c.rowIndex, e);
+  });
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const result = new Map<number, ScheduledFollowUp>();
+  latest.forEach((e, rowIndex) => {
+    const c = byRow.get(rowIndex)!;
+    const until = parseDate(e.detail);
+    if (!until || isDead(c)) return;
+    const due = until.getTime() <= today.getTime();
+    const contacted = parseDate(c.lastContacted);
+    if (due && contacted && contacted.getTime() >= until.getTime()) return;
+    result.set(rowIndex, { until: e.detail, untilTime: until.getTime(), tag: e.template, due });
+  });
+  return result;
+}
+
 // Tier 3 ("chasing silence" — regular overdue follow-ups) was dropped from
 // this queue: it's high-volume and already lives in the Follow-ups tab.
 // Today is deliberately small — only the two tiers worth daily attention.
@@ -1416,6 +1458,9 @@ function emptyBucket(weekStart: Date): WeekBucket {
   return { weekStart, label: weekLabel(weekStart), newOutreach: 0, followUps: 0, total: 0 };
 }
 
+// Log entries that aren't a message going out, so don't count towards activity
+const NON_TOUCH_ACTIONS = ['reply', 'snooze', 'scheduled'];
+
 export function getStats(contacts: Contact[], activity: ActivityEvent[] = [], dailyNewGoal = 25): Stats {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -1435,13 +1480,13 @@ export function getStats(contacts: Contact[], activity: ActivityEvent[] = [], da
   const events: { date: Date; stage: 'new' | 'followup' }[] = [];
 
   const logDates = activity
-    .filter(a => a.action !== 'reply')
+    .filter(a => !NON_TOUCH_ACTIONS.includes(a.action))
     .map(a => parseDate(a.date))
     .filter((d): d is Date => !!d);
   const firstLogTime = logDates.length ? Math.min(...logDates.map(d => d.getTime())) : null;
 
   activity.forEach(a => {
-    if (a.action === 'reply') return;
+    if (NON_TOUCH_ACTIONS.includes(a.action)) return;
     const d = parseDate(a.date);
     if (!d) return;
     const key = `${a.rowIndex}|${dayKey(d)}`;
