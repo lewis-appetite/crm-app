@@ -1269,7 +1269,9 @@ export interface MessageStageStats {
   sent: number;
   replied: number;
   confirmed: number; // of `replied`, how many are backed by a logged reply date
-  replyRate: number | null; // replied / sent
+  replyRate: number | null; // positive replies / sent
+  anyReplied: number; // any genuine reply (positive or not interested / gone cold)
+  anyRate: number | null; // anyReplied / sent
 }
 
 export interface MessageStats {
@@ -1277,7 +1279,9 @@ export interface MessageStats {
   sent: number; // sends before any reply, across all stages
   replied: number;
   confirmed: number;
-  replyRate: number | null; // replied / sent, blended across every stage the template was used at
+  replyRate: number | null; // positive replies / sent, blended across every stage the template was used at
+  anyReplied: number;
+  anyRate: number | null; // any reply / sent, blended
   byStage: MessageStageStats[]; // same numbers split by the stage each send happened at
 }
 
@@ -1290,20 +1294,26 @@ export function getMessageStats(
   messages: Message[],
   activity: ActivityEvent[] = []
 ): MessageStats[] {
-  const stats = new Map<string, Map<ReplyStage, { sent: number; replied: number; confirmed: number }>>();
+  const stats = new Map<string, Map<ReplyStage, { sent: number; replied: number; confirmed: number; anyReplied: number }>>();
 
   // A contact who got the same template at two stages is one winning contact,
   // not two, in the blended total (the per-stage split still counts each stage)
   const winners = new Map<string, Set<number>>();
   const confirmedWinners = new Map<string, Set<number>>();
+  const anyRepliers = new Map<string, Set<number>>();
 
   attributeSends(contacts, activity).sends.forEach(s => {
     const key = normAbbr(s.template);
     if (!stats.has(key)) stats.set(key, new Map());
     const stages = stats.get(key)!;
-    if (!stages.has(s.stage)) stages.set(s.stage, { sent: 0, replied: 0, confirmed: 0 });
+    if (!stages.has(s.stage)) stages.set(s.stage, { sent: 0, replied: 0, confirmed: 0, anyReplied: 0 });
     const g = stages.get(s.stage)!;
     g.sent++;
+    if (s.credited && REPLY_BREAKDOWN_ANY.includes(s.contact.reply.toLowerCase())) {
+      g.anyReplied++;
+      if (!anyRepliers.has(key)) anyRepliers.set(key, new Set());
+      anyRepliers.get(key)!.add(s.contact.rowIndex);
+    }
     if (s.credited && MESSAGE_WIN_REPLIES.includes(s.contact.reply.toLowerCase())) {
       g.replied++;
       if (!s.approx) g.confirmed++;
@@ -1318,17 +1328,20 @@ export function getMessageStats(
 
   const rate = (g: { sent: number; replied: number }) =>
     g.sent >= 2 ? Math.round((g.replied / g.sent) * 100) : null;
+  const anyRate = (g: { sent: number; anyReplied: number }) =>
+    g.sent >= 2 ? Math.round((g.anyReplied / g.sent) * 100) : null;
 
   return messages.map(m => {
     const stages = stats.get(normAbbr(m.abbreviation));
     const byStage: MessageStageStats[] = Array.from(stages ?? [])
-      .map(([stage, g]) => ({ stage, sent: g.sent, replied: g.replied, confirmed: g.confirmed, replyRate: rate(g) }))
+      .map(([stage, g]) => ({ stage, sent: g.sent, replied: g.replied, confirmed: g.confirmed, replyRate: rate(g), anyReplied: g.anyReplied, anyRate: anyRate(g) }))
       .sort((a, b) => stageOrder(a.stage) - stageOrder(b.stage));
     const key = normAbbr(m.abbreviation);
     const total = {
       sent: byStage.reduce((n, g) => n + g.sent, 0),
       replied: winners.get(key)?.size ?? 0,
       confirmed: confirmedWinners.get(key)?.size ?? 0,
+      anyReplied: anyRepliers.get(key)?.size ?? 0,
     };
     return {
       abbreviation: m.abbreviation,
@@ -1336,6 +1349,8 @@ export function getMessageStats(
       replied: total.replied,
       confirmed: total.confirmed,
       replyRate: rate(total),
+      anyReplied: total.anyReplied,
+      anyRate: anyRate(total),
       byStage,
     };
   });
@@ -1416,8 +1431,10 @@ export interface WeekBucket {
 
 export interface StageRate {
   sent: number; // raw total ever sent at this stage - matches what you'd count by eye in the sheet
-  replied: number;
-  rate: number | null; // replied / sent
+  replied: number; // positive replies
+  rate: number | null; // positive replies / sent
+  anyReplied: number;
+  anyRate: number | null; // any reply / sent
 }
 
 export interface Stats {
@@ -1548,22 +1565,26 @@ export function getStats(contacts: Contact[], activity: ActivityEvent[] = [], da
   // to FU2 still had an initial message and an FU1 sent; excluding them from
   // those counts (the previous bug here) undercounted every stage except
   // whichever one each contact happened to be sitting at right now.
-  type StageAccum = { sent: number; replied: number };
-  const bump = (s: StageAccum, isPositive: boolean) => {
+  type StageAccum = { sent: number; replied: number; anyReplied: number };
+  const bump = (s: StageAccum, isPositive: boolean, isAny: boolean) => {
     s.sent++;
     if (isPositive) s.replied++;
+    if (isAny) s.anyReplied++;
   };
-  const initialStage: StageAccum = { sent: 0, replied: 0 };
-  const followUpStages: StageAccum[] = FOLLOW_UP_FIELD_KEYS.map(() => ({ sent: 0, replied: 0 }));
+  const initialStage: StageAccum = { sent: 0, replied: 0, anyReplied: 0 };
+  const followUpStages: StageAccum[] = FOLLOW_UP_FIELD_KEYS.map(() => ({ sent: 0, replied: 0, anyReplied: 0 }));
   attributeSends(contacts, activity).sends.forEach(s => {
     const isPositive = s.credited && MESSAGE_WIN_REPLIES.includes(s.contact.reply.toLowerCase());
-    bump(s.stage === 'new' ? initialStage : followUpStages[stageOrder(s.stage) - 1], isPositive);
+    const isAny = s.credited && REPLY_BREAKDOWN_ANY.includes(s.contact.reply.toLowerCase());
+    bump(s.stage === 'new' ? initialStage : followUpStages[stageOrder(s.stage) - 1], isPositive, isAny);
   });
 
   const toRate = (s: StageAccum): StageRate => ({
     sent: s.sent,
     replied: s.replied,
     rate: s.sent >= 2 ? Math.round((s.replied / s.sent) * 100) : null,
+    anyReplied: s.anyReplied,
+    anyRate: s.sent >= 2 ? Math.round((s.anyReplied / s.sent) * 100) : null,
   });
 
   return {

@@ -30,7 +30,7 @@ export default function MessagesTab({ allContacts, messages, activity, onToggleH
 
   // 'all' blends every stage a template was used at; picking a stage shows each
   // template's numbers at that stage only, and hides templates never sent there
-  const statsMap: Record<string, { sent: number; replied: number; confirmed: number; replyRate: number | null } | undefined> =
+  const statsMap: Record<string, { sent: number; replied: number; confirmed: number; replyRate: number | null; anyReplied: number; anyRate: number | null } | undefined> =
     Object.fromEntries(allStats.map(s => [s.abbreviation, stageFilter === 'all' ? s : s.byStage.find(b => b.stage === stageFilter)]));
   const byStageMap = Object.fromEntries(allStats.map(s => [s.abbreviation, s.byStage]));
   const hiddenCount = messages.filter(m => m.hidden).length;
@@ -104,13 +104,15 @@ export default function MessagesTab({ allContacts, messages, activity, onToggleH
                 const s = statsMap[msg.abbreviation];
                 return (
                   <div key={msg.abbreviation} className={`${styles.msgTableRow} ${msg.hidden ? styles.messageHidden : ''}`}>
-                    <span className={styles.msgTableRate}>
-                      {s?.replyRate !== null && s?.replyRate !== undefined ? `${s.replyRate}%` : '—'}
-                    </span>
                     <span className={styles.msgTableAbbr}>{msg.abbreviation}</span>
                     {s && s.sent > 0 && (
-                      <span className={styles.msgTableSent}>{s.replied}/{s.sent} sent{s.confirmed < s.replied ? ` (${s.confirmed} dated)` : ''}</span>
+                      <span className={styles.msgTableSent}>{s.sent} sent</span>
                     )}
+                    <span className={styles.msgTableRate} title={s ? `${s.anyReplied} replied, ${s.replied} positive` : ''}>
+                      {s?.anyRate !== null && s?.anyRate !== undefined ? `${s.anyRate}%` : '—'} reply
+                      {' · '}
+                      <span className={styles.msgTableRatePos}>{s?.replyRate !== null && s?.replyRate !== undefined ? `${s.replyRate}%` : '—'} pos</span>
+                    </span>
                     {msg.messageType === 'Initial Outreach' && (
                       <button className={styles.hideBtn} onClick={() => onToggleFavorite(msg.messageType, msg.abbreviation, !msg.favorite)}>
                         {msg.favorite ? '★ Favourite' : '☆ Favourite'}
@@ -136,8 +138,11 @@ export default function MessagesTab({ allContacts, messages, activity, onToggleH
                   <span className={styles.messageTarget}>{msg.target}</span>
                 </div>
                 <div className={styles.messageItemRight}>
+                  {s?.anyRate !== null && s?.anyRate !== undefined && (
+                    <span className={`${styles.ratePill} ${styles.ratePillNeutral}`}>{s.anyRate}% reply</span>
+                  )}
                   {s?.replyRate !== null && s?.replyRate !== undefined && (
-                    <span className={styles.ratePill}>{s.replyRate}%</span>
+                    <span className={styles.ratePill}>{s.replyRate}% positive</span>
                   )}
                   <span className={styles.messageAbbr}>{msg.abbreviation}</span>
                   {msg.messageType === 'Initial Outreach' && (
@@ -152,13 +157,13 @@ export default function MessagesTab({ allContacts, messages, activity, onToggleH
               </div>
               {s && s.sent > 0 && (
                 <div className={styles.messageSentRow}>
-                  {s.replied} positive / {s.sent} sent
-                  {s.confirmed < s.replied && ` (${s.confirmed} confirmed by reply date)`}
+                  {s.sent} sent · {s.anyReplied} replied · {s.replied} positive
+                  {s.confirmed < s.replied && ` (${s.confirmed} positive confirmed by reply date)`}
                 </div>
               )}
               {stageFilter === 'all' && (byStageMap[msg.abbreviation]?.length ?? 0) > 1 && (
                 <div className={styles.messageSentRow}>
-                  {byStageMap[msg.abbreviation].map(b => `${stageLabel(b.stage)} ${b.replyRate !== null ? `${b.replyRate}%` : '—'} (${b.replied}/${b.sent})`).join(' · ')}
+                  {byStageMap[msg.abbreviation].map(b => `${stageLabel(b.stage)}: ${b.sent} sent, ${b.anyRate !== null ? `${b.anyRate}%` : '—'} reply, ${b.replyRate !== null ? `${b.replyRate}%` : '—'} positive`).join(' · ')}
                 </div>
               )}
               <p className={styles.messageItemBody}>{msg.fullMessage}</p>

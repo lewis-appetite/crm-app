@@ -951,12 +951,12 @@
 
 .msgTableRate {
   font-family: 'DM Mono', monospace;
-  font-size: 13px;
+  font-size: 11px;
   font-weight: 500;
-  color: var(--accent);
-  width: 36px;
+  color: var(--text-muted);
   flex-shrink: 0;
   text-align: right;
+  white-space: nowrap;
 }
 
 .msgTableAbbr {
@@ -2457,4 +2457,46 @@ a.prospectContactName:hover {
   border-radius: 10px;
   font-size: 13px;
   font-weight: 600;
+}
+
+.ratePillNeutral {
+  background: var(--surface2);
+  color: var(--text-muted);
+  border-color: var(--border);
+}
+
+.msgTableRatePos {
+  color: var(--green);
+}
+
+.rateDual {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  width: 54px;
+  flex-shrink: 0;
+  font-family: 'DM Mono', monospace;
+  line-height: 1.2;
+}
+.rateDual b {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+.rateDual i {
+  font-style: normal;
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+}
+.rateDualPos b {
+  color: var(--green);
+}
+
+.rateNote {
+  font-size: 11px;
+  color: var(--text-dim);
+  padding-bottom: 8px;
+  line-height: 1.4;
 }
