@@ -13,6 +13,7 @@ export default function MessagesTab({ allContacts, messages, activity, onToggleH
   const [messagesView, setMessagesView] = useState<MessagesView>('cards');
   const [stageFilter, setStageFilter] = useState<'all' | ReplyStage>('all');
   const [showHidden, setShowHidden] = useState(false);
+  const [showUndated, setShowUndated] = useState(false);
   const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
   const msgCopyTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -24,7 +25,7 @@ export default function MessagesTab({ allContacts, messages, activity, onToggleH
     });
   }
 
-  const { unattributedReplies } = attributeSends(allContacts, activity);
+  const { unattributedReplies, undated } = attributeSends(allContacts, activity);
   const allStats: MessageStats[] = getMessageStats(allContacts, messages, activity);
   const stageOptions = Array.from(new Set(allStats.flatMap(s => s.byStage.map(b => b.stage)))).sort((a, b) => stageNum(a) - stageNum(b));
 
@@ -91,7 +92,23 @@ export default function MessagesTab({ allContacts, messages, activity, onToggleH
 
       {unattributedReplies > 0 && (
         <div className={styles.messageSentRow}>
-          {unattributedReplies} {unattributedReplies === 1 ? 'reply has' : 'replies have'} no logged date, so every message that contact received gets the credit - rates are upper bounds until replies are dated
+          {unattributedReplies} {unattributedReplies === 1 ? 'reply has' : 'replies have'} no logged date and more than one message sent, so every message that contact received gets the credit - rates are upper bounds until replies are dated.{' '}
+          <button className={styles.hideBtn} onClick={() => setShowUndated(v => !v)}>{showUndated ? 'Hide list' : 'Show list'}</button>
+        </div>
+      )}
+      {showUndated && unattributedReplies > 0 && (
+        <div className={styles.messageSentRow}>
+          Re-select the reply on these contacts (All tab) to date it today, or set it by hand in the sheet.
+          {Array.from(undated.reduce((m, u) => {
+            const key = u.sends.map(s => `${stageLabel(s.stage)} ${s.template}`).join(' → ');
+            m.set(key, [...(m.get(key) ?? []), u]);
+            return m;
+          }, new Map<string, typeof undated>())).sort((a, b) => b[1].length - a[1].length).map(([seq, list]) => (
+            <div key={seq} style={{ marginTop: 8 }}>
+              <strong>{list.length} × {seq}</strong>
+              <div>{list.map(u => `${u.contact.firstName} ${u.contact.lastName} (${u.contact.company}, ${u.contact.reply})`).join(' · ')}</div>
+            </div>
+          ))}
         </div>
       )}
 

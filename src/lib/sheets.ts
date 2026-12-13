@@ -1195,6 +1195,7 @@ export interface AttributedSend {
 export interface AttributionResult {
   sends: AttributedSend[];
   unattributedReplies: number;
+  undated: { contact: Contact; sends: { stage: ReplyStage; template: string }[] }[]; // real replies that can't be pinned to one send
 }
 
 export function attributeSends(contacts: Contact[], activity: ActivityEvent[]): AttributionResult {
@@ -1217,6 +1218,7 @@ export function attributeSends(contacts: Contact[], activity: ActivityEvent[]): 
 
   const out: AttributedSend[] = [];
   let unattributedReplies = 0;
+  const undated: AttributionResult['undated'] = [];
   contacts.forEach(c => {
     const events = eventsByRow.get(c.rowIndex) ?? [];
     const sends = [
@@ -1236,8 +1238,14 @@ export function attributeSends(contacts: Contact[], activity: ActivityEvent[]): 
 
     const replyTime = latestTime(events, e => e.action === 'reply' && e.detail.toLowerCase() === reply);
     if (replyTime === null) {
+      // A single send has nothing to be ambiguous with: the reply can only be to it
+      if (sends.length === 1) {
+        out.push({ stage: sends[0].stage, template: sends[0].template, contact: c, credited: true, approx: false });
+        return;
+      }
       if (sends.length > 0) {
         unattributedReplies++;
+        undated.push({ contact: c, sends: sends.map(s => ({ stage: s.stage, template: s.template })) });
         sends.forEach(s => out.push({ stage: s.stage, template: s.template, contact: c, credited: true, approx: true }));
       }
       return;
@@ -1254,7 +1262,7 @@ export function attributeSends(contacts: Contact[], activity: ActivityEvent[]): 
       out.push({ stage: s.stage, template: s.template, contact: c, credited: i === exposed.length - 1, approx: false })
     );
   });
-  return { sends: out, unattributedReplies };
+  return { sends: out, unattributedReplies, undated };
 }
 
 // What counts as a "win" for template performance. Broader than POSITIVE_REPLIES
