@@ -15,6 +15,7 @@ import {
   getRepliedQueue,
   POSITIVE_REPLIES,
   getScheduledFollowUps,
+  getKeepWarm,
   ScheduledFollowUp,
   normalizeCompany,
   compareFollowUpCadence,
@@ -334,11 +335,14 @@ export default function OutreachApp() {
   const scheduled = data
     ? getScheduledFollowUps(data.allContacts, [...(data.activity ?? []), ...localEvents])
     : new Map<number, ScheduledFollowUp>();
+  const warm = data
+    ? getKeepWarm(data.allContacts, [...(data.activity ?? []), ...localEvents])
+    : new Set<number>();
   const followUpPool = data
     ? [
         ...data.followUps.filter(c => !scheduled.has(c.rowIndex)),
         ...data.allContacts.filter(c => scheduled.get(c.rowIndex)?.due),
-      ]
+      ].filter(c => !warm.has(c.rowIndex))
     : [];
 
   // Sorted + filtered new contacts queue
@@ -346,7 +350,7 @@ export default function OutreachApp() {
     if (!data) return [];
     return data.newContacts
       .filter(c => {
-        if (scheduled.has(c.rowIndex)) return false;
+        if (scheduled.has(c.rowIndex) || warm.has(c.rowIndex)) return false;
         if (newFilterList && c.list !== newFilterList) return false;
         if (newFilterFunction && c.function !== newFilterFunction) return false;
         return true;
@@ -416,6 +420,7 @@ export default function OutreachApp() {
         c =>
           !dismissed.has(c.rowIndex) &&
           !scheduled.has(c.rowIndex) &&
+          !warm.has(c.rowIndex) &&
           normalizeRegion(c.region) !== '' &&
           OUTREACH_FUNCTIONS.includes(c.function) &&
           !!getCakeLink(c.company)
@@ -505,11 +510,11 @@ export default function OutreachApp() {
   );
 
   const focusGroups: CompanyGroup[] = (data?.focus ?? [])
-    .map(g => ({ ...g, contacts: g.contacts.filter(c => !dismissed.has(c.rowIndex) && scheduled.get(c.rowIndex)?.due !== false) }))
+    .map(g => ({ ...g, contacts: g.contacts.filter(c => !dismissed.has(c.rowIndex) && scheduled.get(c.rowIndex)?.due !== false && !warm.has(c.rowIndex)) }))
     .filter(g => g.contacts.length > 0);
   const focusContactCount = focusGroups.reduce((n, g) => n + g.contacts.length, 0);
 
-  const repliedQueue = data ? getRepliedQueue(data.allContacts) : [];
+  const repliedQueue = data ? getRepliedQueue(data.allContacts).filter(c => !warm.has(c.rowIndex)) : [];
 
   async function updateSheet(
     rowIndex: number,
@@ -854,6 +859,24 @@ export default function OutreachApp() {
       ...prev,
       { date: todayDMY(), rowIndex: c.rowIndex, name: c.fullName, action: 'scheduled', template: tag, detail: until },
     ]);
+  }
+
+  // `on` false takes the contact back off the keep-warm shortlist
+  function handleKeepWarm(c: Contact, on: boolean) {
+    updateSheet(c.rowIndex, [], { action: 'keepwarm', detail: on ? 'on' : 'off', name: c.fullName, company: c.company });
+    setLocalEvents(prev => [
+      ...prev,
+      { date: todayDMY(), rowIndex: c.rowIndex, name: c.fullName, action: 'keepwarm', template: '', detail: on ? 'on' : 'off' },
+    ]);
+  }
+
+  function handleKeepWarmCard() {
+    if (!contact) return;
+    handleKeepWarm(contact, true);
+    setDismissed(prev => new Set(prev).add(contact.rowIndex));
+    const newQueue = queue.filter(q => q.rowIndex !== contact.rowIndex);
+    setIndex(i => Math.min(i, Math.max(0, newQueue.length - 1)));
+    setSelectedMessage('');
   }
 
   async function handleSnooze(c: Contact, days: number) {
@@ -1325,6 +1348,8 @@ export default function OutreachApp() {
             allContacts={data?.allContacts ?? []}
             scheduled={scheduled}
             onSchedule={handleSchedule}
+            warm={warm}
+            onKeepWarm={handleKeepWarm}
             messageAbbrs={data?.messages.map(m => m.abbreviation) ?? []}
             intervalDays={intervalDays}
             editingRowIndex={editingRowIndex}
@@ -1728,6 +1753,14 @@ export default function OutreachApp() {
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
                 Sent
               </button>
+              {tab === 'followup' && (
+                <button
+                  className={`${styles.actionBtn} ${styles.warmBtn}`}
+                  onClick={handleKeepWarmCard}
+                >
+                  🔥 Keep warm
+                </button>
+              )}
               {tab === 'new' ? (
                 <>
                   <button

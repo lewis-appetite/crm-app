@@ -11,6 +11,8 @@ interface Props {
   allContacts: Contact[];
   scheduled: Map<number, ScheduledFollowUp>;
   onSchedule: (c: Contact, until: string, tag: string) => void;
+  warm: Set<number>;
+  onKeepWarm: (c: Contact, on: boolean) => void;
   messageAbbrs: string[];
   intervalDays: number;
   editingRowIndex: number | null;
@@ -23,7 +25,7 @@ interface Props {
 }
 
 export default function ConnectionsTab({
-  allContacts, scheduled, onSchedule, messageAbbrs, intervalDays,
+  allContacts, scheduled, onSchedule, warm, onKeepWarm, messageAbbrs, intervalDays,
   editingRowIndex, editValues, saveLoading,
   onOpenEdit, onCloseEdit, onEditValueChange, onSaveEdit,
 }: Props) {
@@ -32,6 +34,8 @@ export default function ConnectionsTab({
   const [filterFunction, setFilterFunction] = useState('');
   const [filterReply, setFilterReply] = useState('');
   const [onlyScheduled, setOnlyScheduled] = useState(false);
+  const [onlyWarm, setOnlyWarm] = useState(false);
+  const [copiedWarm, setCopiedWarm] = useState(false);
 
   const lists = Array.from(new Set(allContacts.map(c => c.list).filter(Boolean))).sort();
   const functions = Array.from(new Set(allContacts.map(c => c.function).filter(Boolean))).sort();
@@ -39,6 +43,7 @@ export default function ConnectionsTab({
 
   const filtered = allContacts.filter(c => {
     if (onlyScheduled && !scheduled.has(c.rowIndex)) return false;
+    if (onlyWarm && !warm.has(c.rowIndex)) return false;
     if (filterList && c.list !== filterList) return false;
     if (filterFunction && c.function !== filterFunction) return false;
     if (filterReply && c.reply !== filterReply) return false;
@@ -73,8 +78,27 @@ export default function ConnectionsTab({
       <div className={styles.filterCount}>
         {filtered.length} contact{filtered.length !== 1 ? 's' : ''}
         {(scheduled.size > 0 || onlyScheduled) && (
-          <button className={styles.hideBtn} onClick={() => setOnlyScheduled(v => !v)}>
+          <button className={styles.hideBtn} onClick={() => { setOnlyScheduled(v => !v); setOnlyWarm(false); }}>
             {onlyScheduled ? 'Show all' : `⏰ Snoozed (${scheduled.size})`}
+          </button>
+        )}
+        {(warm.size > 0 || onlyWarm) && (
+          <button className={styles.hideBtn} onClick={() => { setOnlyWarm(v => !v); setOnlyScheduled(false); }}>
+            {onlyWarm ? 'Show all' : `🔥 Keep warm (${warm.size})`}
+          </button>
+        )}
+        {onlyWarm && filtered.length > 0 && (
+          <button
+            className={styles.hideBtn}
+            onClick={() => {
+              const emails = filtered.map(c => c.email).filter(Boolean).join(', ');
+              navigator.clipboard.writeText(emails).then(() => {
+                setCopiedWarm(true);
+                setTimeout(() => setCopiedWarm(false), 2000);
+              });
+            }}
+          >
+            {copiedWarm ? 'Copied' : `Copy emails (${filtered.filter(c => c.email).length})`}
           </button>
         )}
       </div>
@@ -90,6 +114,7 @@ export default function ConnectionsTab({
                 <span className={styles.connectionName}>{c.fullName}</span>
                 <span className={styles.connectionCompany}>{[c.position, c.company].filter(Boolean).join(' · ')}</span>
                 {c.list && <span className={styles.connectionList}>{c.list}</span>}
+                {warm.has(c.rowIndex) && <span className={styles.scheduledNote}>🔥 Keep warm</span>}
                 {plan && (
                   <span className={styles.scheduledNote}>⏰ {plan.due ? 'Due now' : plan.until} · {plan.tag}</span>
                 )}
@@ -113,6 +138,9 @@ export default function ConnectionsTab({
             </div>
             {isEditing && (
               <div className={styles.editForm}>
+                <button className={styles.hideBtn} onClick={() => onKeepWarm(c, !warm.has(c.rowIndex))}>
+                  {warm.has(c.rowIndex) ? '🔥 Remove from keep warm' : '🔥 Keep warm for marketing'}
+                </button>
                 <ScheduleFollowUp plan={plan} onSchedule={(until, tag) => onSchedule(c, until, tag)} />
                 {[
                   { key: 'list', label: 'List' },

@@ -928,6 +928,29 @@ export function getScheduledFollowUps(contacts: Contact[], activity: ActivityEve
   return result;
 }
 
+// "Keep warm": prospects who replied/showed interest then went quiet, parked
+// on a shortlist for marketing instead of the outreach queues. Stored as a
+// `keepwarm` Activity event (detail `off` removes it; latest wins), matched by
+// name as well as row for the same reason as scheduled follow-ups.
+export function getKeepWarm(contacts: Contact[], activity: ActivityEvent[]): Set<number> {
+  const byRow = new Map(contacts.map(c => [c.rowIndex, c]));
+  const byName = new Map(contacts.map(c => [normAbbr(c.fullName), c]));
+  const latest = new Map<number, ActivityEvent>();
+  activity.forEach(e => {
+    if (e.action !== 'keepwarm') return;
+    const atRow = byRow.get(e.rowIndex);
+    const c = atRow && (!e.name || normAbbr(atRow.fullName) === normAbbr(e.name))
+      ? atRow
+      : byName.get(normAbbr(e.name ?? ''));
+    if (c) latest.set(c.rowIndex, e);
+  });
+  const result = new Set<number>();
+  latest.forEach((e, rowIndex) => {
+    if (e.detail.toLowerCase() !== 'off') result.add(rowIndex);
+  });
+  return result;
+}
+
 // Tier 3 ("chasing silence" — regular overdue follow-ups) was dropped from
 // this queue: it's high-volume and already lives in the Follow-ups tab.
 // Today is deliberately small — only the two tiers worth daily attention.
@@ -1484,7 +1507,7 @@ function emptyBucket(weekStart: Date): WeekBucket {
 }
 
 // Log entries that aren't a message going out, so don't count towards activity
-const NON_TOUCH_ACTIONS = ['reply', 'snooze', 'scheduled'];
+const NON_TOUCH_ACTIONS = ['reply', 'snooze', 'scheduled', 'keepwarm'];
 
 export function getStats(contacts: Contact[], activity: ActivityEvent[] = [], dailyNewGoal = 25): Stats {
   const today = new Date();
